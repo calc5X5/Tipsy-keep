@@ -1,0 +1,17 @@
+{
+  "name": "Tipsy Keep",
+  "short_name": "Tipsy Keep",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#211d25",
+  "theme_color": "#30252a",
+  "description": "A wobbly medieval hill-defense game.",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

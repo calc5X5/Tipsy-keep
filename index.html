@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#30252a"><meta name="description" content="A wobbly medieval hill-defense game."><link rel="manifest" href="manifest.webmanifest"><title>Tipsy Keep — Playable Prototype</title>
+<style>
+:root{--ink:#241b18;--paper:#f6e8c9;--gold:#e8b84d;--red:#a83d32;--green:#527a46}
+*{box-sizing:border-box}body{margin:0;background:#211d25;color:var(--paper);font:15px/1.4 system-ui,Segoe UI,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;background:#30252a;border-bottom:2px solid #70513a}
+h1{font-family:Georgia,serif;font-size:clamp(22px,4vw,34px);margin:0;color:#f5d48b}h1 small{font:12px system-ui;color:#d8c4a1;display:block;letter-spacing:2px;text-transform:uppercase}
+.stats{display:flex;gap:14px;flex-wrap:wrap;font-weight:700}.stats span{white-space:nowrap}
+main{max-width:1200px;margin:auto;padding:12px}.gamewrap{position:relative;background:#7caa8a;border:4px solid #6e4930;border-radius:12px;overflow:hidden;box-shadow:0 12px 35px #0008}
+canvas{display:block;width:100%;height:auto;aspect-ratio:16/9;touch-action:manipulation}
+#overlay{position:absolute;inset:0;background:#160f0dc9;display:flex;align-items:center;justify-content:center;padding:18px}
+.panel{width:min(700px,100%);max-height:95%;overflow:auto;background:#f4e6c6;color:#30231d;border:5px solid #9b7041;border-radius:14px;padding:22px;box-shadow:0 15px 50px #0009}
+.panel h2{font: bold 30px Georgia;margin:0 0 8px}.panel p{margin:8px 0 14px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px;margin:12px 0}
+.card{border:2px solid #a8875b;background:#fff4dc;border-radius:9px;padding:10px;cursor:pointer;text-align:left;color:#30231d}.card.selected{border:3px solid #477b42;background:#e6f2d8}.card b{display:block;font: bold 17px Georgia}.card small{display:block;margin-top:4px}
+button{border:0;border-radius:7px;padding:10px 14px;background:#85422f;color:white;font-weight:800;cursor:pointer;margin:4px}button:hover{filter:brightness(1.12)}button:disabled{opacity:.4;cursor:not-allowed}.primary{background:#477b42}.gold{background:#b27b22}.muted{background:#685b52}
+#controls{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:10px 0}
+#controls button{margin:0}#help{color:#d7c6aa;font-size:13px;margin:8px 2px 14px}
+#roster{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-top:10px}
+.unit{background:#3a3030;border:1px solid #756052;border-radius:8px;padding:8px}.unit strong{display:flex;justify-content:space-between}.bar{height:9px;background:#1b1717;border-radius:8px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:linear-gradient(90deg,#4c9b54,#e5bf45,#c54d38)}
+.note{font-size:12px;color:#dfcda9}
+@media(max-width:600px){header{align-items:flex-start;flex-direction:column}.panel{padding:14px}.panel h2{font-size:24px}}
+</style>
+</head>
+<body>
+<header><h1>🍺 Tipsy Keep <small>A wobbly hill-defense adventure</small></h1><div class="stats"><span>WAVE <b id="wave">1</b>/50</span><span>🪙 <b id="gold">250</b></span><span>🏰 Shrine <b id="hp">100</b>%</span><span id="phase">PREP</span></div></header>
+<main>
+<div class="gamewrap"><canvas id="game" width="960" height="540"></canvas><div id="overlay"></div></div>
+<div id="controls">
+<button class="primary" id="start">▶ Start Defense</button><button id="tankard" class="gold">🍺 Emergency Tankard</button><button id="water">💦 Splash Water</button><button id="ability">✨ Special Ability</button><button id="repair">🔨 Repair Shrine (40g)</button><button id="hire">🧑‍🌾 Recruit (100g)</button><button id="next" class="muted">Next Wave</button>
+</div>
+<div id="help">Prep: drag defenders to reposition. During battle: select a defender, then use Tankard / Water / Special. Keyboard: 1–5 select, Space special, T tankard, W water. Defeat attackers before they reach the Brewery Barrel Shrine!</div>
+<div id="roster"></div>
+</main>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d'),$=id=>document.getElementById(id);
+const W=960,H=540,groundY=x=>190+0.29*x;
+const defs=[
+{name:'Sir Wobbles-a-Lot',role:'Frontline tank',emoji:'🛡️',color:'#6686a9',dmg:19,range:95,rate:1.25,desc:'Belly Flop: bowling-ball charge'},
+{name:'Barnaby Belch',role:'Foam alchemist',emoji:'⚗️',color:'#9d6aa4',dmg:15,range:240,rate:1.8,desc:"Dragon's Burp: fiery foam blast"},
+{name:'Gertie the Barmaid',role:'Crowd control',emoji:'🍻',color:'#c58b4c',dmg:22,range:90,rate:1.05,desc:'Last Call: spinning bench sweep'},
+{name:'Robin Hick',role:'Ranged sniper',emoji:'🏹',color:'#6c9a64',dmg:25,range:330,rate:1.55,desc:'Blind Luck: five-arrow volley'},
+{name:'Friar Fumble',role:'Support',emoji:'🔔',color:'#c6b47b',dmg:8,range:190,rate:2.0,desc:'Miracle: heal and wake allies'}
+];
+let units=[],enemies=[],projectiles=[],effects=[],wave=1,gold=250,shrine=100,phase='prep',selected=0,clock=0,spawned=0,total=0,last=0,build=0,gameOver=false,won=false,drag=null;
+const enemyTypes=[
+{name:'Peasant',emoji:'🧑‍🌾',hp:36,speed:25,dmg:3,color:'#b77a48'},
+{name:'Mud-slinger',emoji:'🪨',hp:27,speed:19,dmg:2,range:170,color:'#8a775b',ranged:true},
+{name:'Village dog',emoji:'🐕',hp:18,speed:52,dmg:2,color:'#9c744b'},
+{name:'Shieldbearer',emoji:'🛡️',hp:70,speed:17,dmg:4,color:'#777d82'},
+{name:'Footman',emoji:'⚔️',hp:85,speed:24,dmg:5,color:'#8997a2'},
+{name:'Heavy knight',emoji:'🤺',hp:155,speed:13,dmg:8,color:'#b0b6b7'},
+{name:'Sapper',emoji:'💣',hp:48,speed:32,dmg:11,color:'#b58c43'},
+{name:'Alchemist hater',emoji:'🪣',hp:60,speed:23,dmg:4,color:'#7c9b82'}
+];
+function makeUnit(i){return {...defs[i],id:Math.random(),x:140+i*95,y:groundY(140+i*95)-25,hp:100,buzz:45,cd:0,alive:true,knock:0}}
+function reset(){units=[];enemies=[];projectiles=[];effects=[];wave=1;gold=250;shrine=100;phase='prep';selected=0;clock=0;spawned=0;total=0;gameOver=false;won=false;build=0;showIntro()}
+function showIntro(){$('overlay').style.display='flex';$('overlay').innerHTML=`<div class="panel"><h2>🍺 Welcome to Tipsy Keep!</h2><p>Choose <b>three defenders</b> for your opening squad. Keep the Brewery Barrel Shrine standing through 50 increasingly ridiculous waves.</p><div class="cards" id="pick"></div><p class="note">Sweet-spot Buzz (31–75%) improves damage and accuracy. Hammered defenders hit harder but become unreliable. At 100%, they pass out and can trip enemies.</p><button class="primary" id="begin" disabled>Raise a ruckus</button></div>`;
+let chosen=[];let pick=$('pick');defs.forEach((d,i)=>{let b=document.createElement('button');b.className='card';b.innerHTML=`<b>${d.emoji} ${d.name}</b><small>${d.role}</small><small>${d.desc}</small>`;b.onclick=()=>{if(chosen.includes(i))chosen=chosen.filter(x=>x!==i);else if(chosen.length<3)chosen.push(i);b.classList.toggle('selected',chosen.includes(i));$('begin').disabled=chosen.length!==3};pick.appendChild(b)});
+$('begin').onclick=()=>{units=chosen.map(makeUnit);$('overlay').style.display='none';renderRoster();draw();};
+}
+function setOverlay(title,body,button='Continue'){ $('overlay').style.display='flex';$('overlay').innerHTML=`<div class="panel"><h2>${title}</h2><p>${body}</p><button class="primary" id="dismiss">${button}</button></div>`;$('dismiss').onclick=()=>{$('overlay').style.display='none';};}
+function stats(){ $('wave').textContent=wave;$('gold').textContent=gold;$('hp').textContent=Math.max(0,Math.round(shrine));$('phase').textContent=phase.toUpperCase();$('start').disabled=phase!=='prep'||gameOver;$('next').disabled=phase!=='prep'||wave===1;$('tankard').disabled=phase!=='battle';$('water').disabled=phase!=='battle';$('ability').disabled=phase!=='battle';}
+function renderRoster(){ $('roster').innerHTML=units.map((u,i)=>`<div class="unit" style="outline:${i===selected?'2px solid #e8b84d':'none'}"><strong><span>${u.emoji} ${u.name}</span><span>${Math.round(u.hp)} HP</span></strong><div class="bar"><i style="width:${u.buzz}%"></i></div><small>Buzz ${Math.round(u.buzz)}% · ${u.role}</small></div>`).join('');stats();}
+function spawnWave(){phase='battle';clock=0;spawned=0;enemies=[];projectiles=[];let count=Math.min(8+Math.floor(wave*1.5),55);total=count;for(let i=0;i<count;i++){let type=wave<4?0:wave<8?[0,1,2][i%3]:wave<15?[0,1,3,4][i%4]:wave<25?[3,4,5,6][i%4]:[4,5,6,7][i%4];let e=enemyTypes[type],scale=1+wave*.08;setTimeout(()=>{if(phase!=='battle')return;enemies.push({name:e.name,emoji:e.emoji,x:900+Math.random()*90,y:0,hp:e.hp*scale,max:e.hp*scale,speed:e.speed*(1+Math.floor(wave/2)*.01),dmg:e.dmg,range:e.range||35,ranged:!!e.ranged,color:e.color,cd:Math.random(),knock:0,alive:true});spawned++;},i*620)}}
+function nearest(u){let list=enemies.filter(e=>e.alive);if(!list.length)return null;return list.reduce((a,b)=>Math.abs(b.x-u.x)<Math.abs(a.x-u.x)?b:a)}
+function hit(e,dmg,kb=0){e.hp-=dmg;e.knock=Math.max(e.knock,kb);effects.push({x:e.x,y:e.y-18,t:.35,text:'-'+Math.round(dmg)});if(e.hp<=0){e.alive=false;gold+=3+Math.floor(wave*.6);if(Math.random()<.12)gold+=8;}}
+function special(){let u=units[selected];if(!u||phase!=='battle'||u.specialCd>0)return;u.specialCd=10;u.buzz=Math.min(100,u.buzz+8);if(selected===0){enemies.filter(e=>e.alive&&e.x<u.x+250&&e.x>u.x-10).forEach(e=>hit(e,55,125));effects.push({x:u.x,y:u.y-40,t:.8,text:'BELLY FLOP!'});}
+else if(selected===1){enemies.filter(e=>e.alive&&Math.abs(e.x-u.x)<220).forEach(e=>hit(e,42,45));effects.push({x:u.x,y:u.y-40,t:.8,text:'DRAGON BURP!'});}
+else if(selected===2){enemies.filter(e=>e.alive&&Math.abs(e.x-u.x)<150).forEach(e=>hit(e,65,110));effects.push({x:u.x,y:u.y-40,t:.8,text:'LAST CALL!'});}
+else if(selected===3){let targets=enemies.filter(e=>e.alive).sort((a,b)=>a.x-b.x).slice(0,5);targets.forEach(e=>hit(e,65,25));effects.push({x:u.x,y:u.y-40,t:.8,text:'BLIND LUCK!'});}
+else{units.forEach(a=>{a.hp=Math.min(100,a.hp+30);a.buzz=Math.max(25,a.buzz-25)});enemies.filter(e=>e.alive&&Math.abs(e.x-u.x)<125).forEach(e=>{e.stun=2});effects.push({x:u.x,y:u.y-40,t:.8,text:'MIRACLE!'});}renderRoster();}
+function useBuzz(delta){let u=units[selected];if(!u||phase!=='battle')return;u.buzz=Math.max(0,Math.min(100,u.buzz+delta));if(u.buzz>=100)u.sleep=6;renderRoster();}
+function update(dt){if(phase!=='battle')return;clock+=dt;
+units.forEach((u,i)=>{if(!u.alive)return;u.y=groundY(u.x)-25;u.buzz=Math.max(0,u.buzz-dt*1.4);u.cd-=dt;u.specialCd=Math.max(0,(u.specialCd||0)-dt);if(u.sleep>0)u.sleep-=dt;
+if(u.cd<=0&&u.sleep<=0){let e=nearest(u);if(e&&Math.abs(e.x-u.x)<u.range){let mult=u.buzz>=31&&u.buzz<=75?1.15:u.buzz>=76?1.35:.7;let acc=u.buzz>=76?.8:1;hit(e,u.dmg*mult*(Math.random()<acc?1:.35),u.buzz>=76?35:12);u.cd=u.rate;}}});
+enemies.forEach(e=>{if(!e.alive)return;e.y=groundY(e.x)-22;if(e.stun>0){e.stun-=dt;return;}if(e.knock>0){e.x+=e.knock*dt;e.knock*=Math.pow(.04,dt);return;}
+let target=units.filter(u=>u.alive&&Math.abs(u.x-e.x)<(e.ranged?e.range:32)).sort((a,b)=>Math.abs(a.x-e.x)-Math.abs(b.x-e.x))[0];
+if(target){e.cd-=dt;if(e.cd<=0){target.hp-=e.dmg;if(target.hp<=0)target.alive=false;e.cd=e.ranged?1.8:1.1;if(e.name==='Sapper')hit(e,999);}}
+else{e.x-=e.speed*dt;if(e.x<70){shrine-=e.dmg*.8;e.alive=false;}}
+});
+projectiles.forEach(p=>{p.x+=p.vx*dt;p.life-=dt});projectiles=projectiles.filter(p=>p.life>0);
+effects.forEach(e=>e.t-=dt);effects=effects.filter(e=>e.t>0);
+enemies=enemies.filter(e=>e.alive);
+if(shrine<=0){shrine=0;phase='lost';gameOver=true;setOverlay('🍺 The Keep Has Fallen','The neighbors have claimed the hill. Your remaining gold: '+gold+'. Try again and keep the tankards flowing.','Restart Campaign');$('dismiss').onclick=()=>{gold=250;shrine=100;wave=1;units.forEach((u,i)=>Object.assign(u,makeUnit(i)));phase='prep';gameOver=false;$('overlay').style.display='none';renderRoster();};}
+if(spawned>=total&&enemies.length===0){phase='prep';let bonus= Math.round(50+wave*18);if(shrine>=99)bonus=Math.round(bonus*1.25);if(units.every(u=>u.alive))bonus=Math.round(bonus*1.15);gold+=bonus;build=Math.max(build,wave);if(wave===50){won=true;setOverlay('👑 LAST CALL FOR THE REALM!','King Killjoy has been routed. The defenders celebrate, the flag catches fire, and the brewery spire belches one final glorious cloud of foam.','Play Again');$('dismiss').onclick=()=>reset();}else {setOverlay('Wave '+wave+' survived!','You earned '+bonus+' gold in spoils and style. The keep grows a little sturdier. Spend your gold, reposition your defenders, then face the next wave.','Prepare Wave '+(wave+1));$('dismiss').onclick=()=>{wave++;$('overlay').style.display='none';renderRoster();};}}
+renderRoster();}
+function draw(){ctx.clearRect(0,0,W,H);
+let sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#f4c77f');sky.addColorStop(.65,'#e9d19b');sky.addColorStop(1,'#9cbd83');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ctx.fillStyle='#d69d45';ctx.beginPath();ctx.arc(790,90,43,0,7);ctx.fill();
+ctx.fillStyle='#829a68';for(let i=0;i<7;i++){ctx.beginPath();ctx.arc(i*170-40,210+Math.sin(i)*22,90,Math.PI,0);ctx.fill();}
+ctx.fillStyle='#856443';ctx.beginPath();ctx.moveTo(0,groundY(0));ctx.lineTo(W,groundY(W));ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.fill();
+ctx.strokeStyle='#b89b69';ctx.lineWidth=4;for(let i=0;i<20;i++){let x=i*53;ctx.beginPath();ctx.moveTo(x,groundY(x)+22);ctx.lineTo(x+20,groundY(x)+34);ctx.stroke();}
+ctx.fillStyle='#6e4930';ctx.fillRect(30,groundY(30)-85,105,88);ctx.fillStyle='#b17b43';ctx.fillRect(43,groundY(30)-70,80,73);ctx.fillStyle='#4e3023';ctx.fillRect(69,groundY(30)-35,28,38);ctx.fillStyle='#e7bd60';ctx.fillRect(62,groundY(30)-92,42,9);
+ctx.fillStyle='#4b2b1d';ctx.font='bold 14px Georgia';ctx.fillText('BREWERY SHRINE',20,groundY(30)-100);
+if(build>=5){ctx.fillStyle='#805b39';ctx.fillRect(10,groundY(10)-12,160,14);for(let x=12;x<170;x+=22)ctx.fillRect(x,groundY(10)-27,9,17);}
+if(build>=10){ctx.fillStyle='#70472c';ctx.fillRect(125,groundY(125)-125,12,125);ctx.fillRect(108,groundY(125)-132,48,12);}
+if(build>=15){ctx.fillStyle='#bd7137';ctx.beginPath();ctx.arc(200,groundY(200)-12,17,Math.PI,0);ctx.fill();}
+if(build>=35){ctx.fillStyle='#795337';ctx.fillRect(100,groundY(100)-170,20,35);ctx.fillRect(190,groundY(190)-160,20,35);}
+units.forEach((u,i)=>{if(!u.alive)return;ctx.fillStyle=u.color;ctx.beginPath();ctx.arc(u.x,u.y,17,0,7);ctx.fill();ctx.font='22px serif';ctx.fillText(u.emoji,u.x-12,u.y+8);ctx.fillStyle='#211';ctx.fillRect(u.x-18,u.y-28,36,5);ctx.fillStyle='#5ba65b';ctx.fillRect(u.x-18,u.y-28,36*u.hp/100,5);if(i===selected){ctx.strokeStyle='#ffe17c';ctx.lineWidth=3;ctx.beginPath();ctx.arc(u.x,u.y,23,0,7);ctx.stroke();}if(u.sleep>0){ctx.fillStyle='white';ctx.font='14px sans-serif';ctx.fillText('Zz',u.x+12,u.y-24);}});
+enemies.forEach(e=>{ctx.fillStyle=e.color;ctx.beginPath();ctx.arc(e.x,e.y,15,0,7);ctx.fill();ctx.font='20px serif';ctx.fillText(e.emoji,e.x-11,e.y+7);ctx.fillStyle='#251b19';ctx.fillRect(e.x-17,e.y-25,34,5);ctx.fillStyle='#bd463a';ctx.fillRect(e.x-17,e.y-25,34*Math.max(0,e.hp/e.max),5);});
+effects.forEach(e=>{ctx.fillStyle='#fff2a8';ctx.font='bold 16px system-ui';ctx.fillText(e.text,e.x,e.y-e.t*28);});
+ctx.fillStyle='#30231d';ctx.font='bold 15px system-ui';ctx.fillText(phase==='battle'?'DEFEND THE BREWERY!':'PREPARE YOUR DEFENDERS',18,28);
+ctx.fillStyle='#fff';ctx.fillRect(18,40,160,10);ctx.fillStyle='#b64b39';ctx.fillRect(18,40,160*shrine/100,10);
+ctx.fillStyle='#30231d';ctx.font='12px system-ui';ctx.fillText('Shrine integrity',18,65);
+}
+let prev=performance.now();function loop(t){let dt=Math.min(.04,(t-prev)/1000);prev=t;update(dt);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+$('start').onclick=()=>{if(phase==='prep'&&!gameOver){$('overlay').style.display='none';spawnWave();stats();}};
+$('next').onclick=()=>{if(phase==='prep'&&wave>1){wave++;$('overlay').style.display='none';renderRoster();}};
+$('tankard').onclick=()=>useBuzz(28);$('water').onclick=()=>useBuzz(-38);$('ability').onclick=special;
+$('repair').onclick=()=>{if(gold>=40&&phase==='prep'){gold-=40;shrine=Math.min(100,shrine+18);stats();}};
+$('hire').onclick=()=>{if(gold>=100&&phase==='prep'&&units.length<5){gold-=100;let idx=units.length%5;units.push(makeUnit(idx));renderRoster();}};
+canvas.addEventListener('pointerdown',e=>{let r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width,y=(e.clientY-r.top)*H/r.height;let u=units.findIndex(a=>a.alive&&Math.hypot(a.x-x,a.y-y)<28);if(u>=0){selected=u;if(phase==='prep')drag=u;renderRoster();}});
+canvas.addEventListener('pointermove',e=>{if(drag===null)return;let r=canvas.getBoundingClientRect();let x=(e.clientX-r.left)*W/r.width;units[drag].x=Math.max(150,Math.min(500,x));units[drag].y=groundY(units[drag].x)-25;});
+canvas.addEventListener('pointerup',()=>drag=null);window.addEventListener('keydown',e=>{if(e.key>='1'&&e.key<='5'){selected=Math.min(units.length-1,Number(e.key)-1);renderRoster()}if(e.code==='Space'){e.preventDefault();special()}if(e.key.toLowerCase()==='t')useBuzz(28);if(e.key.toLowerCase()==='w')useBuzz(-38)});
+reset();stats();})();
+</script>
+<script>if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));}</script></body></html>
